@@ -1,2 +1,9 @@
 ---
-# handlers file for wit.
+- name: Restart Proxmox Backup Server services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: restarted
+  loop: "{{ wit_proxmox_pbs_services }}"
+  loop_control:
+    label: "{{ item }}"
+  listen: Restart proxmox backup services

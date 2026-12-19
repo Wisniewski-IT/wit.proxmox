@@ -1,10 +1,12 @@
+---
 name: Nosey Parker
 #TODO: enable commented SARIF when public
-on:
+
+"on":
   push:
   pull_request:
   schedule:
-    - cron: '0 3 * * *'  # Daily at 03:00 UTC
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +16,7 @@ permissions:
 
 jobs:
   scan:
-    name: Nosey Parker Scan
+    name: Nosey Parker scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,10 +30,10 @@ jobs:
         uses: bpsizemore/noseyparker-action@v1.0.0
         with:
           scan-directory: main
-          local-output: 'true'
+          local-output: "true"
 #          report-format-sarif: 'true'
           report-name: noseyparker
-          fail-on-finding: 'true'
+          fail-on-finding: "true"
 
 #      - name: Upload SARIF to GitHub Code Scanning
 #        uses: github/codeql-action/upload-sarif@v3

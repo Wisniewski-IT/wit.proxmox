@@ -1,11 +1,11 @@
-.PHONY: deps lint test converge verify create destroy idempotence
+.PHONY: deps lint test test-all converge verify create destroy idempotence
 
-# Path to Galaxy requirements for this repository
-REQS=../requirements.yml
+# Path to the Molecule Galaxy collection requirements for this repository
+REQS=molecule/default/collections/requirements.yml
 
-# Install Ansible Galaxy dependencies (collections/roles)
+# Install Ansible Galaxy collection dependencies
 deps:
-	ansible-galaxy install -r $(REQS)
+	ansible-galaxy collection install -r $(REQS) --force
 
 # Run linters
 yaml ?= .
@@ -16,6 +16,9 @@ lint:
 # Molecule shortcuts for this role
 test:
 	molecule test
+
+test-all:
+	molecule test --all
 
 converge:
 	molecule converge

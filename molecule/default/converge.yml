@@ -1,12 +1,42 @@
 ---
 - name: Converge
   hosts: all
-  vars:
-    common_skip_dns_check: true
-    hostname: converge_test_host
-    ansible_managed: "Managed by Ansible — edits may be overwritten"
-    wit_devmode: false # set for debugging, not required in tests
+  roles:
+    - role: wit.proxmox
   tasks:
-    - name: "Include role under test"
-      include_role:
-        name: "{{ role_name | default('wit.ansible-tpl') }}"
+    - name: Seed an unmanaged datastore after initial convergence
+      pbs_datastore:
+        name: unmanaged-store
+        path: /mnt/pbs-unmanaged
+        state: present
+        comment: Unmanaged preservation fixture
+
+    - name: Seed an unmanaged verification job
+      pbs_verify_job:
+        job_id: verify-unmanaged
+        store: unmanaged-store
+        state: present
+        schedule: weekly
+
+    - name: Seed an unmanaged notification endpoint
+      pbs_notification_endpoint:
+        name: unmanaged-gotify
+        endpoint_type: gotify
+        state: present
+        server: http://unmanaged-gotify.invalid
+        token: unmanaged-placeholder-token
+      no_log: true
+
+    - name: Seed an unmanaged notification matcher
+      pbs_notification_matcher:
+        name: unmanaged-matcher
+        state: present
+        targets:
+          - unmanaged-gotify
+        mode: any
+        match_severity:
+          - error
+
+    - name: Reconcile the role again after unmanaged objects exist
+      ansible.builtin.include_role:
+        name: wit.proxmox

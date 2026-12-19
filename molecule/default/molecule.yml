@@ -1,18 +1,15 @@
 ---
-dependency:
-  name: galaxy
-  options:
-    requirements-file: ../../../../collections/requirements.yml
-    force: true
 driver:
   name: docker
 platforms:
-  - name: instance
-    image: geerlingguy/docker-ubuntu2204-ansible:latest
+  - name: wit-proxmox-instance
+    image: geerlingguy/docker-debian13-ansible:latest
     pre_build_image: true
-    command: "/bin/sleep infinity"
+    command: /lib/systemd/systemd
     user: root
     privileged: true
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
     tmpfs:
       - /tmp
       - /run
@@ -31,6 +28,74 @@ provisioner:
         ansible_connection: docker
         ansible_user: root
         ansible_remote_tmp: /tmp/.ansible/tmp
+        wit_proxmox_pbs_enabled: true
+        wit_proxmox_pbs_datastores:
+          - name: example
+            path: /mnt/pbs-example
+            state: present
+            comment: Molecule example store
+            gc_schedule: weekly
+            prune_schedule: daily
+            keep_last: 7
+            keep_daily: 14
+            keep_weekly: 4
+            verify_new: true
+            notification_mode: notification-system
+          - name: remove-me
+            path: /mnt/pbs-remove
+            state: present
+            comment: Explicit-removal fixture
+        wit_proxmox_pbs_verify_jobs:
+          - id: verify-example
+            store: example
+            state: present
+            schedule: weekly
+            ignore_verified: true
+            outdated_after: 30
+            max_depth: 7
+          - id: remove-verify
+            store: remove-me
+            state: present
+            schedule: weekly
+        wit_proxmox_pbs_notification_targets:
+          - name: gotify-fixture
+            type: gotify
+            state: present
+            server: http://gotify.invalid
+            token: molecule-placeholder-gotify-token
+          - name: smtp-fixture
+            type: smtp
+            state: present
+            server: smtp.invalid
+            from_address: pbs@example.invalid
+            mailto:
+              - admin@example.invalid
+            mode: starttls
+            port: 587
+            username: pbs@example.invalid
+            password: molecule-placeholder-smtp-password
+          - name: remove-gotify
+            type: gotify
+            state: present
+            server: http://remove-gotify.invalid
+            token: remove-placeholder-gotify-token
+        wit_proxmox_pbs_notification_matchers:
+          - name: backup-failures
+            state: present
+            targets:
+              - gotify-fixture
+              - smtp-fixture
+            mode: any
+            match_severity:
+              - error
+              - warning
+          - name: remove-matcher
+            state: present
+            targets:
+              - remove-gotify
+            mode: any
+            match_severity:
+              - error
 verifier:
   name: ansible
 lint: |

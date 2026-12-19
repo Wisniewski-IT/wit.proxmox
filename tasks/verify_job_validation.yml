@@ -1,0 +1,39 @@
+---
+- name: Initialize datastore reference validation
+  ansible.builtin.set_fact:
+    wit_proxmox_declared_present_datastores: []
+    wit_proxmox_declared_absent_datastores: []
+
+- name: Collect declared datastore states
+  ansible.builtin.set_fact:
+    wit_proxmox_declared_present_datastores: >-
+      {{ wit_proxmox_declared_present_datastores +
+         ([item.name] if item.state | default('present') == 'present' else []) }}
+    wit_proxmox_declared_absent_datastores: >-
+      {{ wit_proxmox_declared_absent_datastores +
+         ([item.name] if item.state | default('present') == 'absent' else []) }}
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+
+- name: Read existing PBS datastores for verification validation
+  ansible.builtin.command: proxmox-backup-manager datastore list --output-format json
+  register: wit_proxmox_existing_datastores
+  changed_when: false
+
+- name: Compute valid verification job stores
+  ansible.builtin.set_fact:
+    wit_proxmox_valid_verification_stores: >-
+      {{ (wit_proxmox_declared_present_datastores +
+          ((wit_proxmox_existing_datastores.stdout | from_json | map(attribute='name') | list) |
+           difference(wit_proxmox_declared_absent_datastores))) | unique | list }}
+
+- name: Validate verification job store references
+  ansible.builtin.fail:
+    msg: "Verification job references neither a declared nor existing datastore: {{ item.store }}"
+  loop: "{{ wit_proxmox_pbs_verify_jobs }}"
+  loop_control:
+    label: "{{ item.id | default('<unnamed verification job>') }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.store not in wit_proxmox_valid_verification_stores

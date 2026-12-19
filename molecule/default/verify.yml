@@ -2,10 +2,192 @@
 - name: Verify
   hosts: all
   tasks:
-    - name: No-op verify
-      debug:
-        msg: "Verify step"
-    - name: Assert true
-      assert:
+    - name: Check the PBS package installation
+      ansible.builtin.command: dpkg-query -W proxmox-backup-server
+      register: wit_proxmox_pkg
+      changed_when: false
+
+    - name: Assert PBS is installed
+      ansible.builtin.assert:
         that:
-          - true
+          - wit_proxmox_pkg.rc == 0
+
+    - name: Read service states
+      ansible.builtin.command: "systemctl is-enabled {{ item }}"
+      register: wit_proxmox_enabled_states
+      changed_when: false
+      loop:
+        - proxmox-backup.service
+        - proxmox-backup-proxy.service
+
+    - name: Read active service states
+      ansible.builtin.command: "systemctl is-active {{ item }}"
+      register: wit_proxmox_active_states
+      changed_when: false
+      loop:
+        - proxmox-backup.service
+        - proxmox-backup-proxy.service
+
+    - name: Assert PBS services are enabled and active
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_enabled_states.results | map(attribute='stdout') | unique | list == ['enabled']
+          - wit_proxmox_active_states.results | map(attribute='stdout') | unique | list == ['active']
+
+    - name: Read the configured PBS repository
+      ansible.builtin.slurp:
+        src: /etc/apt/sources.list.d/wit-proxmox-pbs.sources
+      register: wit_proxmox_repo_file
+
+    - name: Assert the no-subscription repository is configured
+      ansible.builtin.assert:
+        that:
+          - "'URIs: http://download.proxmox.com/debian/pbs' in wit_proxmox_repo_file.content | b64decode"
+          - "'Suites: trixie' in wit_proxmox_repo_file.content | b64decode"
+          - "'Components: pbs-no-subscription' in wit_proxmox_repo_file.content | b64decode"
+
+    - name: Show the managed datastore
+      ansible.builtin.command: proxmox-backup-manager datastore show example --output-format json
+      register: wit_proxmox_datastore_json
+      changed_when: false
+
+    - name: Assert datastore configuration
+      ansible.builtin.assert:
+        that:
+          - (wit_proxmox_datastore_json.stdout | from_json).path == '/mnt/pbs-example'
+          - (wit_proxmox_datastore_json.stdout | from_json)['gc-schedule'] == 'weekly'
+          - (wit_proxmox_datastore_json.stdout | from_json)['verify-new'] == true
+          - >-
+            (wit_proxmox_datastore_json.stdout | from_json)['notification-mode'] ==
+            'notification-system'
+
+    - name: Show the generated prune job
+      ansible.builtin.command: proxmox-backup-manager prune-job show wit-proxmox-example --output-format json
+      register: wit_proxmox_prune_json
+      changed_when: false
+
+    - name: Assert prune retention configuration
+      ansible.builtin.assert:
+        that:
+          - (wit_proxmox_prune_json.stdout | from_json).store == 'example'
+          - (wit_proxmox_prune_json.stdout | from_json).schedule == 'daily'
+          - (wit_proxmox_prune_json.stdout | from_json)['keep-last'] == 7
+          - (wit_proxmox_prune_json.stdout | from_json)['keep-daily'] == 14
+          - (wit_proxmox_prune_json.stdout | from_json)['keep-weekly'] == 4
+
+    - name: Show the verification job
+      ansible.builtin.command: proxmox-backup-manager verify-job show verify-example --output-format json
+      register: wit_proxmox_verify_json
+      changed_when: false
+
+    - name: Assert verification job configuration
+      ansible.builtin.assert:
+        that:
+          - (wit_proxmox_verify_json.stdout | from_json).store == 'example'
+          - (wit_proxmox_verify_json.stdout | from_json).schedule == 'weekly'
+          - (wit_proxmox_verify_json.stdout | from_json)['ignore-verified'] == true
+          - (wit_proxmox_verify_json.stdout | from_json)['outdated-after'] == 30
+
+    - name: Show notification objects
+      ansible.builtin.command: "{{ item }}"
+      register: wit_proxmox_notification_json
+      changed_when: false
+      loop:
+        - proxmox-backup-manager notification endpoint gotify show gotify-fixture --output-format json
+        - proxmox-backup-manager notification endpoint smtp show smtp-fixture --output-format json
+        - proxmox-backup-manager notification matcher show backup-failures --output-format json
+
+    - name: Assert notification target and matcher configuration
+      ansible.builtin.assert:
+        that:
+          - (wit_proxmox_notification_json.results[0].stdout | from_json).server == 'http://gotify.invalid'
+          - (wit_proxmox_notification_json.results[1].stdout | from_json).server == 'smtp.invalid'
+          - (wit_proxmox_notification_json.results[1].stdout | from_json).port == 587
+          - >-
+            (wit_proxmox_notification_json.results[2].stdout | from_json).target | sort ==
+            ['gotify-fixture', 'smtp-fixture']
+          - >-
+            (wit_proxmox_notification_json.results[2].stdout | from_json)['match-severity'] | sort ==
+            ['error', 'warning']
+
+    - name: Read private notification file permissions
+      ansible.builtin.stat:
+        path: /etc/proxmox-backup/notifications-priv.cfg
+      register: wit_proxmox_private_stat
+
+    - name: Assert private notification file protection
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_private_stat.stat.exists
+          - wit_proxmox_private_stat.stat.pw_name == 'root'
+          - wit_proxmox_private_stat.stat.gr_name == 'root'
+          - wit_proxmox_private_stat.stat.mode == '0600'
+
+    - name: Read public notification configuration
+      ansible.builtin.slurp:
+        src: /etc/proxmox-backup/notifications.cfg
+      register: wit_proxmox_public_notifications
+
+    - name: Assert fixture credentials are absent from public configuration
+      ansible.builtin.assert:
+        that:
+          - "'molecule-placeholder-gotify-token' not in wit_proxmox_public_notifications.content | b64decode"
+          - "'molecule-placeholder-smtp-password' not in wit_proxmox_public_notifications.content | b64decode"
+
+    - name: Assert fixture credentials are present only in the protected file
+      ansible.builtin.shell:
+        cmd: >-
+          cd /etc/proxmox-backup &&
+          grep -Eq '^[[:space:]]+token molecule-placeholder-gotify-token$' notifications-priv.cfg &&
+          grep -Eq '^[[:space:]]+password molecule-placeholder-smtp-password$' notifications-priv.cfg
+        executable: /bin/bash
+      register: wit_proxmox_private_secret_check
+      changed_when: false
+
+    - name: Check unmanaged object presence
+      ansible.builtin.command: "{{ item }}"
+      register: wit_proxmox_unmanaged_json
+      changed_when: false
+      loop:
+        - proxmox-backup-manager datastore show unmanaged-store --output-format json
+        - proxmox-backup-manager verify-job show verify-unmanaged --output-format json
+        - proxmox-backup-manager notification endpoint gotify show unmanaged-gotify --output-format json
+        - proxmox-backup-manager notification matcher show unmanaged-matcher --output-format json
+
+    - name: Assert unmanaged objects were preserved
+      ansible.builtin.assert:
+        that:
+          - (wit_proxmox_unmanaged_json.results[0].stdout | from_json).path == '/mnt/pbs-unmanaged'
+          - (wit_proxmox_unmanaged_json.results[1].stdout | from_json).store == 'unmanaged-store'
+          - >-
+            (wit_proxmox_unmanaged_json.results[2].stdout | from_json).server ==
+            'http://unmanaged-gotify.invalid'
+          - >-
+            (wit_proxmox_unmanaged_json.results[3].stdout | from_json).target ==
+            ['unmanaged-gotify']
+
+    - name: Check whether explicit-removal objects still exist
+      ansible.builtin.command: "{{ item }}"
+      register: wit_proxmox_removed_objects
+      changed_when: false
+      failed_when: false
+      loop:
+        - proxmox-backup-manager datastore show remove-me
+        - proxmox-backup-manager verify-job show remove-verify
+        - proxmox-backup-manager notification endpoint gotify show remove-gotify
+        - proxmox-backup-manager notification matcher show remove-matcher
+
+    - name: Assert explicit object removal worked
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_removed_objects.results | map(attribute='rc') | select('equalto', 0) | list | length == 0
+
+    - name: Read protected notification configuration after removal
+      ansible.builtin.slurp:
+        src: /etc/proxmox-backup/notifications-priv.cfg
+      register: wit_proxmox_private_notifications
+
+    - name: Assert removed endpoint credentials were removed
+      ansible.builtin.assert:
+        that:
+          - "'remove-placeholder-gotify-token' not in wit_proxmox_private_notifications.content | b64decode"

@@ -1,3 +1,136 @@
-- hosts: all
-  gather_facts: false
-  tasks: []
+---
+- name: Negative validation and explicit removal
+  hosts: all
+  tasks:
+    - name: Exercise invalid datastore input without creating it
+      block:
+        - name: Include the role with a missing backing path
+          ansible.builtin.include_role:
+            name: wit.proxmox
+          vars:
+            wit_proxmox_pbs_datastores:
+              - name: invalid-store
+                path: /mnt/pbs-invalid-missing
+                state: present
+      rescue:
+        - name: Record that invalid input failed as required
+          ansible.builtin.set_fact:
+            wit_proxmox_negative_validation_failed: true
+
+    - name: Assert invalid input was rejected
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_negative_validation_failed | default(false)
+        fail_msg: invalid datastore input was not rejected
+
+    - name: Check whether the invalid datastore was created
+      ansible.builtin.command: proxmox-backup-manager datastore show invalid-store
+      register: wit_proxmox_invalid_datastore
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the invalid datastore remained absent
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_invalid_datastore.rc != 0
+        fail_msg: invalid datastore input mutated the controlled object
+
+    - name: Exercise a mismatched existing datastore path
+      block:
+        - name: Include the role with a conflicting backing path
+          ansible.builtin.include_role:
+            name: wit.proxmox
+          vars:
+            wit_proxmox_pbs_datastores:
+              - name: unmanaged-store
+                path: /mnt/pbs-example
+                state: present
+      rescue:
+        - name: Record that the mismatched path failed as required
+          ansible.builtin.set_fact:
+            wit_proxmox_mismatched_path_failed: true
+
+    - name: Assert the mismatched datastore input was rejected
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_mismatched_path_failed | default(false)
+        fail_msg: mismatched existing datastore input was not rejected
+
+    - name: Show the mismatched datastore after rejection
+      ansible.builtin.command: proxmox-backup-manager datastore show unmanaged-store --output-format json
+      register: wit_proxmox_mismatched_datastore
+      changed_when: false
+
+    - name: Assert the mismatched datastore backing path was not moved
+      ansible.builtin.assert:
+        that:
+          - (wit_proxmox_mismatched_datastore.stdout | from_json).path == '/mnt/pbs-unmanaged'
+
+    - name: Loosen protected notification permissions as a drift fixture
+      ansible.builtin.file:
+        path: /etc/proxmox-backup/notifications-priv.cfg
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Explicitly remove the managed removal fixture
+      ansible.builtin.include_role:
+        name: wit.proxmox
+      vars:
+        wit_proxmox_pbs_datastores:
+          - name: example
+            path: /mnt/pbs-example
+            state: present
+            comment: Molecule example store
+            gc_schedule: weekly
+            prune_schedule: daily
+            keep_last: 7
+            keep_daily: 14
+            keep_weekly: 4
+            verify_new: true
+            notification_mode: notification-system
+          - name: remove-me
+            path: /mnt/pbs-remove
+            state: absent
+        wit_proxmox_pbs_verify_jobs:
+          - id: verify-example
+            store: example
+            state: present
+            schedule: weekly
+            ignore_verified: true
+            outdated_after: 30
+            max_depth: 7
+          - id: remove-verify
+            state: absent
+        wit_proxmox_pbs_notification_targets:
+          - name: gotify-fixture
+            type: gotify
+            state: present
+            server: http://gotify.invalid
+            token: molecule-placeholder-gotify-token
+          - name: smtp-fixture
+            type: smtp
+            state: present
+            server: smtp.invalid
+            from_address: pbs@example.invalid
+            mailto:
+              - admin@example.invalid
+            mode: starttls
+            port: 587
+            username: pbs@example.invalid
+            password: molecule-placeholder-smtp-password
+          - name: remove-gotify
+            type: gotify
+            state: absent
+        wit_proxmox_pbs_notification_matchers:
+          - name: backup-failures
+            state: present
+            targets:
+              - gotify-fixture
+              - smtp-fixture
+            mode: any
+            match_severity:
+              - error
+              - warning
+          - name: remove-matcher
+            state: absent

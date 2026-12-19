@@ -1,0 +1,98 @@
+---
+- name: Read datastore backing paths
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  register: wit_proxmox_pbs_datastore_paths
+  when:
+    - item.state | default('present') == 'present'
+    - item.path is defined
+
+- name: Reject missing or non-directory datastore backing paths
+  ansible.builtin.fail:
+    msg: "Datastore backing path is missing or not a directory: {{ item.item.path }}"
+  loop: "{{ wit_proxmox_pbs_datastore_paths.results }}"
+  loop_control:
+    label: "{{ item.item.name | default('<unnamed datastore>') }}"
+  when:
+    - item.item.state | default('present') == 'present'
+    - not item.stat.exists or not item.stat.isdir
+
+- name: Check datastore access as the PBS backup user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - backup
+      - --
+      - sh
+      - -c
+      - test -d "$1" && test -w "$1" && test -x "$1"
+      - sh
+      - "{{ item.item.path }}"
+  loop: "{{ wit_proxmox_pbs_datastore_paths.results }}"
+  loop_control:
+    label: "{{ item.item.name | default('<unnamed datastore>') }}"
+  register: wit_proxmox_pbs_datastore_access
+  changed_when: false
+  failed_when: false
+  when: item.item.state | default('present') == 'present'
+
+- name: Reject datastore paths not writable by the PBS backup user
+  ansible.builtin.fail:
+    msg: >-
+      Datastore backing path is not accessible and writable for the PBS
+      backup user: {{ item.item.item.path }}
+  loop: "{{ wit_proxmox_pbs_datastore_access.results }}"
+  loop_control:
+    label: "{{ item.item.item.name | default('<unnamed datastore>') }}"
+  when:
+    - item.item.item.state | default('present') == 'present'
+    - item.rc != 0
+
+- name: Remove role-generated prune jobs before datastore removal
+  pbs_prune_job:
+    job_id: "wit-proxmox-{{ item.name }}"
+    state: absent
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "wit-proxmox-{{ item.name | default('<unnamed datastore>') }}"
+  when: >-
+    item.state | default('present') == 'absent' or
+    item.prune_schedule | default('') == ''
+
+- name: Reconcile PBS datastores
+  pbs_datastore:
+    name: "{{ item.name }}"
+    path: "{{ item.path | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    comment: "{{ item.comment | default(omit) }}"
+    gc_schedule: "{{ item.gc_schedule | default(omit) }}"
+    verify_new: "{{ item.verify_new | default(omit) }}"
+    notification_mode: "{{ item.notification_mode | default(omit) }}"
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+
+- name: Reconcile present role-generated prune jobs for datastores
+  pbs_prune_job:
+    job_id: "wit-proxmox-{{ item.name }}"
+    state: present
+    store: "{{ item.name }}"
+    schedule: "{{ item.prune_schedule }}"
+    comment: "{{ item.prune_comment | default(omit) }}"
+    disable: "{{ item.prune_disable | default(omit) }}"
+    keep_hourly: "{{ item.keep_hourly | default(omit) }}"
+    keep_daily: "{{ item.keep_daily | default(omit) }}"
+    keep_last: "{{ item.keep_last | default(omit) }}"
+    keep_monthly: "{{ item.keep_monthly | default(omit) }}"
+    keep_weekly: "{{ item.keep_weekly | default(omit) }}"
+    keep_yearly: "{{ item.keep_yearly | default(omit) }}"
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "wit-proxmox-{{ item.name | default('<unnamed datastore>') }}"
+  when: >-
+    item.state | default('present') == 'present' and
+    item.prune_schedule | default('') != ''

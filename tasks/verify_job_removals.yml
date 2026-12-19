@@ -1,0 +1,9 @@
+---
+- name: Remove verification jobs marked absent before datastore removal
+  pbs_verify_job:
+    job_id: "{{ item.id }}"
+    state: absent
+  loop: "{{ wit_proxmox_pbs_verify_jobs }}"
+  loop_control:
+    label: "{{ item.id | default('<unnamed verification job>') }}"
+  when: item.state | default('present') == 'absent'

@@ -1,0 +1,13 @@
+---
+- name: Prepare
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Ensure Ansible remote tmp exists
+      ansible.builtin.raw: |
+        set -e
+        mkdir -p /tmp/.ansible/tmp
+        chmod 700 /tmp/.ansible /tmp/.ansible/tmp
+
+    - name: Gather facts
+      ansible.builtin.setup:

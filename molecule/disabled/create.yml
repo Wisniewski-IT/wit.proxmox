@@ -1,0 +1,24 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  no_log: "{{ molecule_no_log }}"
+  environment:
+    DOCKER_HOST: unix:///var/run/docker.sock
+  tasks:
+    - name: Create molecule instance(s)
+      community.docker.docker_container:
+        name: "{{ item.name }}"
+        image: "{{ item.image }}"
+        command: "{{ item.command | default(omit) }}"
+        user: "{{ item.user | default(omit) }}"
+        privileged: "{{ item.privileged | default(false) }}"
+        cgroupns_mode: host
+        env: "{{ item.environment | default(omit) }}"
+        volumes: "{{ item.volumes | default(omit) }}"
+        tmpfs: "{{ item.tmpfs | default(omit) }}"
+        state: started
+        recreate: true
+        docker_host: unix:///var/run/docker.sock
+      with_items: "{{ molecule_yml.platforms }}"

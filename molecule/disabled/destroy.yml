@@ -1,0 +1,16 @@
+---
+- name: Destroy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  no_log: "{{ molecule_no_log }}"
+  environment:
+    DOCKER_HOST: unix:///var/run/docker.sock
+  tasks:
+    - name: Destroy molecule instance(s)
+      community.docker.docker_container:
+        name: "{{ item.name }}"
+        state: absent
+        force_kill: "{{ item.force_kill | default(true) }}"
+        docker_host: unix:///var/run/docker.sock
+      with_items: "{{ molecule_yml.platforms }}"

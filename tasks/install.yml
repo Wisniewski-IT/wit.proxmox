@@ -1,0 +1,5 @@
+---
+- name: Install the minimal Proxmox Backup Server package
+  ansible.builtin.apt:
+    name: "{{ wit_proxmox_pbs_package }}"
+    state: present

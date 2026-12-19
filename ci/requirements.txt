@@ -1,0 +1,9 @@
+ansible-core==2.21.7
+ansible-lint==25.7.0
+docker==6.1.3
+molecule==26.11.1
+molecule-docker==2.0.0
+requests==2.31.0
+requests-unixsocket==0.4.1
+urllib3==2.1.0
+yamllint==1.37.1

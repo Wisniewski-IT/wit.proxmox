@@ -1,8 +1,53 @@
 ---
-# tasks file for wit.
+- name: Validate wit.proxmox input
+  ansible.builtin.include_tasks: validate.yml
+  tags:
+    - wit_proxmox_validate
 
-- name: Import DNS hostip check from wit.dnstools
-  ansible.builtin.include_role:
-    name: wit.dnstools
-    tasks_from: checkhostip
-  when: not (common_skip_dns_check | default(false) | bool)
+- name: Configure the Proxmox Backup Server repository
+  ansible.builtin.include_tasks: repository.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_repository
+
+- name: Install Proxmox Backup Server
+  ansible.builtin.include_tasks: install.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_install
+
+- name: Configure Proxmox Backup Server services
+  ansible.builtin.include_tasks: service.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_service
+
+- name: Validate verification job references
+  ansible.builtin.include_tasks: verify_job_validation.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_verify_jobs
+
+- name: Remove verification jobs marked absent
+  ansible.builtin.include_tasks: verify_job_removals.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_verify_jobs
+
+- name: Configure Proxmox Backup Server datastores
+  ansible.builtin.include_tasks: datastores.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_datastores
+
+- name: Configure Proxmox Backup Server verification jobs
+  ansible.builtin.include_tasks: verify_jobs.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_verify_jobs
+
+- name: Configure Proxmox Backup Server notifications
+  ansible.builtin.include_tasks: notifications.yml
+  when: wit_proxmox_pbs_enabled | bool
+  tags:
+    - wit_proxmox_notifications

@@ -1,0 +1,18 @@
+---
+- name: Reconcile present PBS verification jobs
+  pbs_verify_job:
+    job_id: "{{ item.id }}"
+    state: "{{ item.state | default('present') }}"
+    store: "{{ item.store | default(omit) }}"
+    comment: "{{ item.comment | default(omit) }}"
+    ignore_verified: "{{ item.ignore_verified | default(omit) }}"
+    max_depth: "{{ item.max_depth | default(omit) }}"
+    ns: "{{ item.ns | default(omit) }}"
+    outdated_after: "{{ item.outdated_after | default(omit) }}"
+    read_threads: "{{ item.read_threads | default(omit) }}"
+    schedule: "{{ item.schedule | default(omit) }}"
+    verify_threads: "{{ item.verify_threads | default(omit) }}"
+  loop: "{{ wit_proxmox_pbs_verify_jobs }}"
+  loop_control:
+    label: "{{ item.id | default('<unnamed verification job>') }}"
+  when: item.state | default('present') == 'present'

@@ -1,0 +1,67 @@
+---
+- name: Check whether the Proxmox keyring file exists
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/proxmox-archive-keyring.gpg
+  register: wit_proxmox_pbs_keyring_stat
+
+- name: Check whether the Proxmox keyring package is installed
+  ansible.builtin.command:
+    argv:
+      - dpkg-query
+      - -W
+      - -f=${Status}
+      - proxmox-archive-keyring
+  register: wit_proxmox_pbs_keyring_package
+  changed_when: false
+  failed_when: false
+
+- name: Validate an existing unmanaged keyring checksum
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - /usr/share/keyrings/proxmox-archive-keyring.gpg
+  register: wit_proxmox_pbs_keyring_checksum
+  changed_when: false
+  when:
+    - wit_proxmox_pbs_keyring_stat.stat.exists
+    - "'install ok installed' not in wit_proxmox_pbs_keyring_package.stdout"
+
+- name: Reject an unexpected unmanaged keyring checksum
+  ansible.builtin.fail:
+    msg: >-
+      /usr/share/keyrings/proxmox-archive-keyring.gpg does not match the
+      documented Proxmox archive-keyring SHA-256; remove or verify it manually
+  when:
+    - wit_proxmox_pbs_keyring_stat.stat.exists
+    - "'install ok installed' not in wit_proxmox_pbs_keyring_package.stdout"
+    - >-
+      not wit_proxmox_pbs_keyring_checksum.stdout.startswith(
+      wit_proxmox_pbs_repository.key_sha256 + ' ')
+
+- name: Download the verified Proxmox archive keyring
+  ansible.builtin.get_url:
+    url: "{{ wit_proxmox_pbs_repository.key_url }}"
+    dest: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    checksum: "sha256:{{ wit_proxmox_pbs_repository.key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: wit_proxmox_pbs_keyring_download
+  when: not wit_proxmox_pbs_keyring_stat.stat.exists
+
+- name: Configure the Proxmox Backup Server repository
+  ansible.builtin.template:
+    src: proxmox-pbs.sources.j2
+    dest: /etc/apt/sources.list.d/wit-proxmox-pbs.sources
+    owner: root
+    group: root
+    mode: "0644"
+  register: wit_proxmox_pbs_repository_file
+
+- name: Refresh the apt cache after repository changes
+  ansible.builtin.apt:
+    update_cache: true
+  changed_when: false
+  when: >-
+    (wit_proxmox_pbs_keyring_download.changed | default(false)) or
+    wit_proxmox_pbs_repository_file.changed

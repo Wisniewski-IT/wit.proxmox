@@ -1,0 +1,196 @@
+---
+- name: Assert activation is boolean-compatible
+  ansible.builtin.assert:
+    that:
+      - wit_proxmox_pbs_enabled is boolean or wit_proxmox_pbs_enabled in [0, 1]
+    fail_msg: wit_proxmox_pbs_enabled must be boolean-compatible
+
+- name: Assert repository settings are complete when enabled
+  ansible.builtin.assert:
+    that:
+      - wit_proxmox_pbs_repository.uri | default('') | length > 0
+      - wit_proxmox_pbs_repository.suite | default('') | length > 0
+      - wit_proxmox_pbs_repository.component == 'pbs-no-subscription'
+      - wit_proxmox_pbs_repository.key_url | default('') | length > 0
+      - wit_proxmox_pbs_repository.key_sha256 | default('') | length == 64
+    fail_msg: >-
+      wit_proxmox_pbs_repository must contain the owner-selected
+      pbs-no-subscription repository and complete verified key settings
+  when: wit_proxmox_pbs_enabled | bool
+
+- name: Assert the target platform is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Debian'
+      - ansible_facts['distribution_major_version'] == '13'
+      - ansible_facts['architecture'] == 'x86_64'
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: wit.proxmox currently supports only Debian 13 x86_64 with systemd
+  when: wit_proxmox_pbs_enabled | bool
+
+- name: Reject duplicate datastore names
+  ansible.builtin.assert:
+    that:
+      - (wit_proxmox_pbs_datastores | map(attribute='name') | list | length) ==
+        (wit_proxmox_pbs_datastores | map(attribute='name') | unique | list | length)
+    fail_msg: datastore names must be unique
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - wit_proxmox_pbs_datastores | length > 0
+
+- name: Validate datastore removal identities
+  ansible.builtin.fail:
+    msg: each absent datastore requires a non-empty name
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'absent'
+    - item.name | default('') == ''
+
+- name: Validate datastore identity and path entries
+  ansible.builtin.fail:
+    msg: each present datastore requires a non-empty name and an absolute path
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - >-
+      item.name | default('') == '' or
+      not (item.path | default('') is match('^/[^ ]*$'))
+
+- name: Validate datastore schedule values are non-empty
+  ansible.builtin.fail:
+    msg: datastore schedule values must be non-empty when defined
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - >-
+      (item.gc_schedule is defined and item.gc_schedule == '') or
+      (item.prune_schedule is defined and item.prune_schedule == '')
+
+- name: Reject datastore retention without a prune schedule
+  ansible.builtin.fail:
+    msg: datastore retention values require prune_schedule
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - item.prune_schedule | default('') == ''
+    - >-
+      (item.keep_last | default(none) != none) or
+      (item.keep_hourly | default(none) != none) or
+      (item.keep_daily | default(none) != none) or
+      (item.keep_weekly | default(none) != none) or
+      (item.keep_monthly | default(none) != none) or
+      (item.keep_yearly | default(none) != none)
+
+- name: Reject a prune schedule without retention
+  ansible.builtin.fail:
+    msg: prune_schedule requires at least one retention value
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - item.prune_schedule | default('') != ''
+    - >-
+      (item.keep_last | default(none) == none) and
+      (item.keep_hourly | default(none) == none) and
+      (item.keep_daily | default(none) == none) and
+      (item.keep_weekly | default(none) == none) and
+      (item.keep_monthly | default(none) == none) and
+      (item.keep_yearly | default(none) == none)
+
+- name: Validate positive datastore retention values
+  ansible.builtin.fail:
+    msg: datastore retention values must be positive integers
+  loop: "{{ wit_proxmox_pbs_datastores }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed datastore>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - >-
+      (item.keep_last | default(1) | int < 1) or
+      (item.keep_hourly | default(1) | int < 1) or
+      (item.keep_daily | default(1) | int < 1) or
+      (item.keep_weekly | default(1) | int < 1) or
+      (item.keep_monthly | default(1) | int < 1) or
+      (item.keep_yearly | default(1) | int < 1)
+
+- name: Validate verification job removal identities
+  ansible.builtin.fail:
+    msg: each absent verification job requires a non-empty id
+  loop: "{{ wit_proxmox_pbs_verify_jobs }}"
+  loop_control:
+    label: "{{ item.id | default('<unnamed verification job>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'absent'
+    - item.id | default('') == ''
+
+- name: Validate verification job entries
+  ansible.builtin.fail:
+    msg: each present verification job requires id, store and non-empty schedule
+  loop: "{{ wit_proxmox_pbs_verify_jobs }}"
+  loop_control:
+    label: "{{ item.id | default('<unnamed verification job>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - >-
+      item.id | default('') == '' or
+      item.store | default('') == '' or
+      item.schedule | default('') == ''
+
+- name: Validate notification target entries
+  ansible.builtin.fail:
+    msg: >-
+      Notification targets require name and type gotify or smtp; present
+      targets also require server, a token for gotify, and from_address for smtp.
+  loop: "{{ wit_proxmox_pbs_notification_targets }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification target>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - >-
+      item.name | default('') == '' or
+      item.type | default('') not in ['gotify', 'smtp'] or
+      (item.state | default('present') == 'present' and
+       (item.server | default('') == '' or
+        (item.type == 'gotify' and (item.token | default('') == '')) or
+        (item.type == 'smtp' and item.from_address | default('') == '')))
+
+- name: Validate notification matcher removal identities
+  ansible.builtin.fail:
+    msg: each absent notification matcher requires a non-empty name
+  loop: "{{ wit_proxmox_pbs_notification_matchers }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification matcher>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'absent'
+    - item.name | default('') == ''
+
+- name: Validate notification matcher entries
+  ansible.builtin.fail:
+    msg: each present notification matcher requires name and at least one target
+  loop: "{{ wit_proxmox_pbs_notification_matchers }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification matcher>') }}"
+  when:
+    - wit_proxmox_pbs_enabled | bool
+    - item.state | default('present') == 'present'
+    - >-
+      item.name | default('') == '' or
+      item.targets | default([]) | length == 0

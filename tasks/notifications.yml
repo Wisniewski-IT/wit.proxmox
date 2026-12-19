@@ -1,0 +1,100 @@
+---
+- name: Initialize notification target reference validation
+  ansible.builtin.set_fact:
+    wit_proxmox_declared_present_targets: []
+    wit_proxmox_declared_absent_targets: []
+
+- name: Collect declared notification target states
+  ansible.builtin.set_fact:
+    wit_proxmox_declared_present_targets: >-
+      {{ wit_proxmox_declared_present_targets +
+         ([item.name] if item.state | default('present') == 'present' else []) }}
+    wit_proxmox_declared_absent_targets: >-
+      {{ wit_proxmox_declared_absent_targets +
+         ([item.name] if item.state | default('present') == 'absent' else []) }}
+  loop: "{{ wit_proxmox_pbs_notification_targets }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification target>') }}"
+
+- name: Read existing PBS notification endpoints for matcher validation
+  ansible.builtin.command: "proxmox-backup-manager notification endpoint {{ item }} list --output-format json"
+  register: wit_proxmox_existing_notification_endpoints
+  changed_when: false
+  loop:
+    - gotify
+    - smtp
+    - sendmail
+    - webhook
+
+- name: Compute valid notification matcher targets
+  ansible.builtin.set_fact:
+    wit_proxmox_valid_notification_targets: >-
+      {{ (wit_proxmox_declared_present_targets +
+          (((wit_proxmox_existing_notification_endpoints.results[0].stdout | from_json |
+             map(attribute='name') | list) +
+            (wit_proxmox_existing_notification_endpoints.results[1].stdout | from_json |
+             map(attribute='name') | list) +
+            (wit_proxmox_existing_notification_endpoints.results[2].stdout | from_json |
+             map(attribute='name') | list) +
+            (wit_proxmox_existing_notification_endpoints.results[3].stdout | from_json |
+             map(attribute='name') | list)) |
+           difference(wit_proxmox_declared_absent_targets))) | unique | list }}
+
+- name: Validate notification matcher target references
+  ansible.builtin.fail:
+    msg: "Notification matcher references an unknown or removed target: {{ item.name }}"
+  loop: "{{ wit_proxmox_pbs_notification_matchers }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification matcher>') }}"
+  when:
+    - item.state | default('present') == 'present'
+    - (item.targets | default([]) | difference(wit_proxmox_valid_notification_targets)) | length > 0
+
+- name: Remove matchers marked absent before their targets
+  pbs_notification_matcher:
+    name: "{{ item.name }}"
+    state: absent
+  loop: "{{ wit_proxmox_pbs_notification_matchers }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed matcher>') }}"
+  when: item.state | default('present') == 'absent'
+
+- name: Reconcile PBS notification targets
+  pbs_notification_endpoint:
+    name: "{{ item.name }}"
+    endpoint_type: "{{ item.type }}"
+    state: "{{ item.state | default('present') }}"
+    server: "{{ item.server | default(omit) }}"
+    from_address: "{{ item.from_address | default(omit) }}"
+    author: "{{ item.author | default(omit) }}"
+    comment: "{{ item.comment | default(omit) }}"
+    disable: "{{ item.disable | default(omit) }}"
+    mailto: "{{ item.mailto | default(omit) }}"
+    mailto_user: "{{ item.mailto_user | default(omit) }}"
+    mode: "{{ item.mode | default(omit) }}"
+    port: "{{ item.port | default(omit) }}"
+    username: "{{ item.username | default(omit) }}"
+    token: "{{ item.token | default(omit) }}"
+    password: "{{ item.password | default(omit) }}"
+  loop: "{{ wit_proxmox_pbs_notification_targets }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification target>') }}"
+  no_log: true
+
+- name: Reconcile present PBS notification matchers
+  pbs_notification_matcher:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    comment: "{{ item.comment | default(omit) }}"
+    disable: "{{ item.disable | default(omit) }}"
+    expression: "{{ item.expression | default(omit) }}"
+    invert_match: "{{ item.invert_match | default(omit) }}"
+    match_calendar: "{{ item.match_calendar | default(omit) }}"
+    match_field: "{{ item.match_field | default(omit) }}"
+    match_severity: "{{ item.match_severity | default(omit) }}"
+    mode: "{{ item.mode | default(omit) }}"
+    targets: "{{ item.targets | default(omit) }}"
+  loop: "{{ wit_proxmox_pbs_notification_matchers }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed notification matcher>') }}"
+  when: item.state | default('present') == 'present'

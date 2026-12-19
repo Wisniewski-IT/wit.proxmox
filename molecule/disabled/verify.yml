@@ -1,0 +1,23 @@
+---
+- name: Verify disabled control
+  hosts: all
+  tasks:
+    - name: Check whether the PBS package is installed
+      ansible.builtin.command: dpkg-query -W proxmox-backup-server
+      register: wit_proxmox_disabled_pkg
+      changed_when: false
+      failed_when: false
+
+    - name: Check disabled-control artifacts
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: wit_proxmox_disabled_paths
+      loop:
+        - /etc/proxmox-backup
+        - /etc/apt/sources.list.d/wit-proxmox-pbs.sources
+
+    - name: Assert the disabled role made no PBS installation or configuration
+      ansible.builtin.assert:
+        that:
+          - wit_proxmox_disabled_pkg.rc != 0
+          - wit_proxmox_disabled_paths.results | map(attribute='stat.exists') | unique | list == [false]

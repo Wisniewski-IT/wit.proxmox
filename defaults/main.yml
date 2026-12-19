@@ -1,2 +1,19 @@
 ---
-# defaults file for wit.
+wit_proxmox_pbs_enabled: false
+
+wit_proxmox_pbs_repository:
+  uri: "http://download.proxmox.com/debian/pbs"
+  suite: "trixie"
+  component: "pbs-no-subscription"
+  key_url: "https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg"
+  key_sha256: "136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45"
+
+wit_proxmox_pbs_package: proxmox-backup-server
+wit_proxmox_pbs_services:
+  - proxmox-backup.service
+  - proxmox-backup-proxy.service
+
+wit_proxmox_pbs_datastores: []
+wit_proxmox_pbs_verify_jobs: []
+wit_proxmox_pbs_notification_targets: []
+wit_proxmox_pbs_notification_matchers: []

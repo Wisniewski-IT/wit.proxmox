@@ -1,8 +1,11 @@
+---
 name: Molecule
 
-on:
+"on":
   push:
-    branches: [ main ]
+    branches:
+      - main
+  pull_request:
 
 jobs:
   test:
@@ -14,46 +17,37 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
-      - name: Install Python dependencies
+      - name: Install pinned Python dependencies
         run: |
           python -m pip install --upgrade pip
-          # Install pinned deps (if empty, no-op)
-          pip install -r ci/requirements.txt || true
-          # Ensure required tools are present (respects pins already installed)
-          pip install --upgrade \
-            "ansible-core>=2.18" \
-            "molecule>=6" \
-            "molecule-plugins[docker]" \
-            docker \
-            ansible-lint \
-            yamllint
+          pip install -r ci/requirements.txt
 
       - name: Install scenario collections
-        run: |
-          ansible-galaxy collection install -r molecule/default/collections/requirements.yml --force
+        run: ansible-galaxy collection install -r molecule/default/collections/requirements.yml --force
+
+      - name: Run YAML and Ansible lint
+        run: make lint
 
       - name: Docker diagnostics
         run: |
           docker --version
           docker info
 
-      - name: Pre-pull Molecule base image (with retry)
+      - name: Pre-pull the Debian 13 Molecule image
         run: |
           for i in 1 2 3; do
-            docker pull geerlingguy/docker-ubuntu2204-ansible:latest && break || sleep 10
+            docker pull geerlingguy/docker-debian13-ansible:latest && break || sleep 10
           done
 
-      - name: Run Molecule tests
+      - name: Run all Molecule scenarios
         env:
           PY_COLORS: "1"
           ANSIBLE_FORCE_COLOR: "1"
           ANSIBLE_ALLOW_BROKEN_CONDITIONALS: "1"
-          MOLECULE_DEBUG: "1"
-          ANSIBLE_VERBOSITY: "2"
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           molecule --version
           ansible --version
-          molecule test
+          molecule test --all

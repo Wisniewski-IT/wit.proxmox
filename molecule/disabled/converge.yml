@@ -1,0 +1,5 @@
+---
+- name: Disabled control converge
+  hosts: all
+  roles:
+    - role: wit.proxmox
